@@ -40,36 +40,64 @@ const body = document.querySelector("tbody");
 let selection = 0;
 let result = null;
 
-function parseCSV(text, consume) {
-  let row = [], field = "", quoted = false, closed = false, started = false;
-  let record = 1;
-  function finishField() {
-    if (row.length >= 1024) throw new Error("A record exceeds 1,024 columns.");
-    row.push(field);
-    field = ""; closed = false;
-  }
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch !== '"') field += ch;
-      else if (text[i+1] === '"') { field += '"'; i++; }
-      else { quoted = false; closed = true; }
+const COMMA = 44, QUOTE = 34, CR = 13, LF = 10;
+
+// Each field is a pair of offsets into the validated UTF-8 file. Keep escaped
+// fields in CSV form so reordering a column only copies its original bytes.
+function parseCSV(bytes, start, consume) {
+  let offset = start, record = 1;
+  while (offset < bytes.length) {
+    if (bytes[offset] === CR || bytes[offset] === LF) {
+      offset++;
       continue;
     }
-    if (ch === "\r" || ch === "\n") {
-      if (started) { finishField(); consume(row, record++); }
-      if (ch === "\r" && text[i+1] === "\n") i++;
-      row = []; field = ""; closed = false; started = false;
-      continue;
+    const row = [];
+    while (true) {
+      if (row.length >= 2 * 1024) throw new Error("A record exceeds 1,024 columns.");
+      let from = offset, end;
+      if (bytes[offset] === QUOTE) {
+        offset++;
+        let escaped = false;
+        while (true) {
+          const close = bytes.indexOf(QUOTE, offset);
+          if (close < 0) throw new Error("Unclosed quote in record " + record + ".");
+          offset = close + 1;
+          if (bytes[offset] !== QUOTE) break;
+          escaped = true;
+          offset++;
+        }
+        end = offset;
+        if (!escaped) {
+          const inner = bytes.subarray(from + 1, end - 1);
+          if (!inner.includes(COMMA) && !inner.includes(CR) && !inner.includes(LF)) {
+            from++;
+            end--;
+          }
+        }
+      } else {
+        while (offset < bytes.length) {
+          const ch = bytes[offset];
+          if (ch === COMMA || ch === CR || ch === LF || ch === QUOTE) break;
+          offset++;
+        }
+        end = offset;
+      }
+      row.push(from, end);
+      if (offset === bytes.length || bytes[offset] === CR || bytes[offset] === LF) break;
+      if (bytes[offset] !== COMMA) throw new Error("Unexpected character or quote in record " + record + ".");
+      offset++;
     }
-    started = true;
-    if (ch === ",") { finishField(); continue; }
-    if (closed || (ch === '"' && field.length)) throw new Error("Unexpected character or quote in record " + record + ".");
-    if (ch === '"') quoted = true;
-    else field += ch;
+    consume(row, record++);
   }
-  if (quoted) throw new Error("Unclosed quote in record " + record + ".");
-  if (started) { finishField(); consume(row, record); }
+}
+function readHeaders(bytes, row) {
+  const decoder = new TextDecoder("utf-8", {ignoreBOM:true});
+  const headers = [];
+  for (let i = 0; i < row.length; i += 2) {
+    const value = decoder.decode(bytes.subarray(row[i], row[i + 1]));
+    headers.push(value.startsWith('"') ? value.slice(1, -1).replaceAll('""', '"') : value);
+  }
+  return headers;
 }
 function encode(value) {
   return /[",\r\n]/.test(value) || value === "" ? '"' + value.replaceAll('"','""') + '"' : value;
@@ -79,56 +107,75 @@ async function prepare(batch, token) {
   if (batch.length < 2) throw new Error("Choose at least two files together.");
   if (batch.reduce((n,f) => n+f.size,0) > 16*1024*1024) throw new Error("Choose a batch of 16 MiB or less.");
   const tables = [], columns = new Map();
-  let rowCount = 0, cells = 0;
+  let rowCount = 0, cells = 0, dataCells = 0, dataBytes = 0;
   for (const file of batch) {
-    const bytes = await file.arrayBuffer();
+    const bytes = new Uint8Array(await file.arrayBuffer());
     if (selection !== token) return;
     try {
-      let text;
-      try { text = new TextDecoder("utf-8",{fatal:true}).decode(bytes); }
+      try { new TextDecoder("utf-8",{fatal:true}).decode(bytes); }
       catch { throw new Error("Export this file as UTF-8 and try again."); }
-      if (text.includes("\0")) throw new Error("Null bytes found. Export as UTF-8 CSV.");
+      if (bytes.includes(0)) throw new Error("Null bytes found. Export as UTF-8 CSV.");
       let headers;
       const rows = [];
-      parseCSV(text, (row, record) => {
-        cells += row.length;
+      const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+      parseCSV(bytes, bom ? 3 : 0, (row, record) => {
+        const width = row.length / 2;
+        cells += width;
         if (cells > 1000000) throw new Error("Batch exceeds one million input cells.");
         if (!headers) {
-          if (row.some(h => !h.trim()) || new Set(row).size !== row.length)
+          headers = readHeaders(bytes, row);
+          if (headers.some(h => !h.trim()) || new Set(headers).size !== width)
             throw new Error("Column names must be unique and nonempty.");
-          headers = row;
           for (const h of headers) if (!columns.has(h)) columns.set(h,columns.size);
           if (columns.size > 1024) throw new Error("Combined headers exceed 1,024 columns.");
         } else {
-          if (row.length !== headers.length)
-            throw new Error("Record " + record + " has " + row.length + " fields; expected " + headers.length + ".");
+          if (width !== headers.length)
+            throw new Error("Record " + record + " has " + width + " fields; expected " + headers.length + ".");
+          for (let i = 0; i < row.length; i += 2) dataBytes += (row[i + 1] - row[i]) || 2;
+          dataCells += width;
           rows.push(row);
           rowCount++;
         }
       });
       if (!headers) throw new Error("No header row found.");
-      tables.push({file,headers,rows});
+      tables.push({file,bytes,headers,rows});
     } catch (error) { throw new Error(file.name + " — " + error.message); }
   }
   if ((rowCount+1)*columns.size > 1000000) throw new Error("Merged table exceeds one million output cells. Split the batch.");
   const names = [...columns.keys()];
-  const lines = [names.map(encode).join(",")];
+  const header = new TextEncoder().encode("\uFEFF" + names.map(encode).join(",") + "\r\n");
+  const missingCells = rowCount * names.length - dataCells;
+  const separators = rowCount * (names.length - 1 + 2); // commas and CRLF
+  const output = new Uint8Array(header.length + dataBytes + 2 * missingCells + separators);
+  output.set(header);
+  let offset = header.length;
   const fragment = document.createDocumentFragment();
   for (const table of tables) {
-    const destinations = table.headers.map(name => columns.get(name));
-    const outputRow = Array(names.length).fill('""');
+    const positions = new Map(table.headers.map((name, i) => [name, 2 * i]));
+    const order = names.map(name => positions.get(name));
     for (const row of table.rows) {
-      for (let i = 0; i < row.length; i++) outputRow[destinations[i]] = encode(row[i]);
-      lines.push(outputRow.join(","));
+      for (let column = 0; column < order.length; column++) {
+        if (column) output[offset++] = COMMA;
+        const i = order[column];
+        if (i === undefined || row[i] === row[i + 1]) {
+          output[offset++] = QUOTE;
+          output[offset++] = QUOTE;
+        } else {
+          const field = table.bytes.subarray(row[i], row[i + 1]);
+          output.set(field, offset);
+          offset += field.length;
+        }
+      }
+      output[offset++] = CR;
+      output[offset++] = LF;
     }
-    const present = new Set(table.headers);
     const tr = document.createElement("tr");
-    for (const value of [table.file.name,table.rows.length,table.headers.join(" · "),names.filter(n => !present.has(n)).join(" · ") || "None"]) {
+    for (const value of [table.file.name,table.rows.length,table.headers.join(" · "),names.filter(n => !positions.has(n)).join(" · ") || "None"]) {
       const td = document.createElement("td"); td.textContent = value; tr.append(td);
     }
     fragment.append(tr);
   }
-  result = new Blob(["\uFEFF",lines.join("\r\n"),"\r\n"],{type:"text/csv;charset=utf-8"});
+  result = new Blob([output],{type:"text/csv;charset=utf-8"});
   body.replaceChildren(fragment);
   statusLine.textContent = batch.length + " files · " + rowCount + " data rows · " + names.length + " output columns";
   ready.hidden = false;

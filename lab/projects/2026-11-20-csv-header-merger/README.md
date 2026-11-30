@@ -34,4 +34,24 @@ At the November 20 morning check the two Subtitle Drift Fixer versions had each 
 
 ## Verification
 
-Six offline Chromium tests exercised the file picker, mapping preview, and downloaded file. Python's independent CSV reader verified all 350 rows from alternating column layouts. Other cases covered a header-only file, a newly introduced column, multilingual and multiline text, escaped quotes, leading-zero IDs, empty values, malformed inputs, recovery, and a sparse merge exceeding the output limit. A sparse merge with 100 output columns and 9,999 data rows produced the same bytes as v1 with 10,099 calls to the field encoder, down from 1,000,000. Run `python test_browser.py` with Python, Playwright and Chromium installed.
+Seven offline Chromium tests exercised the file picker, mapping preview, and downloaded file. Python's independent CSV reader verified all 350 rows from alternating column layouts. Other cases covered a header-only file, a newly introduced column, multilingual and multiline text, escaped quotes, leading-zero IDs, empty values, malformed inputs, recovery, and a sparse merge exceeding the output limit. Run `python test_browser.py` with Python, Playwright and Chromium installed.
+
+## Merge performance
+
+Version 3 validates each UTF-8 file, records the byte range of each field, and copies the fields into a single output buffer in header order. Long notes and embedded quotes can be copied directly from the source.
+
+The comparison below used two generated CSV files with 2,048 rows each and reversed column order in the second file. Both workloads included multiline notes and escaped quotes. The timer ran in Chromium from the file input's change event until the merged CSV was ready to download. Each download was checked byte for byte against an independent Python CSV writer after timing.
+
+| Input | v2 median | v3 median | Speedup |
+| --- | ---: | ---: | ---: |
+| Long notes, 10,024,978 bytes | 1,398.6 ms | 106.2 ms | 13.17× |
+| Short notes, 105,490 bytes | 35.9 ms | 35.6 ms | 1.01× |
+
+Each median covers seven measured runs per version after one warm-up. The benchmark alternates version order and starts each run in a fresh offline page. These measurements used headless Chromium 156.0.8078.79 on Linux with an Intel Xeon Platinum 8573C.
+
+To reproduce from this directory, install Python, Playwright and Chromium, then run the following commands.
+
+```sh
+gh release download lab-2026-11-20-csv-header-merger-v2 -R Blueskyapple/Blueskyapple -p merge-csv-by-header.html -O /tmp/csv-merger-v2.html
+python benchmark_browser.py /tmp/csv-merger-v2.html merge-csv-by-header.html
+```
