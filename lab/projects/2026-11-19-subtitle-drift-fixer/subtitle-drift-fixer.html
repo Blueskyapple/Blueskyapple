@@ -79,10 +79,11 @@ byId("mode").onchange = showMode;
 const player = byId("player");
 const track = player.addTextTrack("subtitles", "Corrected captions");
 let mediaUrl;
+const previewCues = [];
 function clearPreview() {
-  if (track.cues) {
-    for (const old of Array.from(track.cues)) track.removeCue(old);
-  }
+  // A disabled track hides its cue list, even when it still owns cues.
+  for (const cue of previewCues) track.removeCue(cue);
+  previewCues.length = 0;
   track.mode = "disabled";
 }
 function enablePlayerControls(ready) {
@@ -182,8 +183,11 @@ byId("preview").onclick = () => {
     const corrected = correctedCues();
     clearPreview();
     track.mode = "hidden";
-    for (const {cue,from,to} of corrected)
-      track.addCue(new VTTCue(from/1000,to/1000,cue.text));
+    for (const {cue,from,to} of corrected) {
+      const caption = new VTTCue(from/1000,to/1000,cue.text);
+      track.addCue(caption);
+      previewCues.push(caption);
+    }
     track.mode = "showing";
     statusLine.textContent = "Preview ready. Play a line midway through the video to check the fit.";
   } catch (error) { clearPreview(); statusLine.textContent = error.message; }
