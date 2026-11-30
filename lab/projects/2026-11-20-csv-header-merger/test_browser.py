@@ -82,6 +82,16 @@ class MergeTests(unittest.TestCase):
             ["002", "", "", ""], ["", "", "value", ""],
         ])
 
+    def test_exact_bytes_for_quoted_and_reordered_fields(self):
+        self.files.set_input_files([
+            payload("first.csv", b'\xef\xbb\xbf"id","a""b"\r"001","plain"\r2,'),
+            payload("second.csv", '"a""b",id\n"雪,\r\n""山""",003\n"",4'.encode()),
+        ])
+        with self.page.expect_download() as item:
+            self.save.click()
+        expected = 'id,"a""b"\r\n001,plain\r\n2,""\r\n003,"雪,\r\n""山"""\r\n4,""\r\n'
+        self.assertEqual(item.value.path().read_bytes(), expected.encode("utf-8-sig"))
+
     def test_sparse_output_limit(self):
         cols = [f"extra{i}" for i in range(1000)]
         self.files.set_input_files([export("many-rows.csv", [["id"]] + [["001"]] * 1000),
