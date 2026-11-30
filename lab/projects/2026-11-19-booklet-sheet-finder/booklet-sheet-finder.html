@@ -45,25 +45,21 @@ const binding = document.querySelector("#binding");
 const message = document.querySelector("#message");
 const plan = document.querySelector("#plan");
 const body = document.querySelector("tbody");
-function render() {
+const positions = ["front left", "front right", "back left", "back right"];
+const pageCells = new Map();
+function renderPlan() {
   const count = pages.valueAsNumber;
-  find.max = String(count);
-  plan.hidden = !pages.validity.valid || !find.validity.valid;
-  message.textContent = "";
   body.replaceChildren();
-  if (plan.hidden) {
-    message.textContent = !pages.validity.valid ? "Enter a whole page count from 1 to 256." : "Choose a page from 1 to " + count + ".";
-    return;
-  }
+  pageCells.clear();
+  find.max = pages.validity.valid ? String(count) : "";
+  if (!pages.validity.valid) { findPage(); return; }
   const sheets = Math.ceil(count / 4);
   const padded = 4 * sheets;
   const blanks = padded - count;
-  const target = find.valueAsNumber;
   const rightBound = binding.value === "right";
   document.querySelector("#summary").textContent = count + (count === 1 ? " page" : " pages") + " · " +
     sheets + (sheets === 1 ? " sheet" : " sheets") + " · " + blanks +
     (blanks === 1 ? " trailing blank" : " trailing blanks") + " · " + (rightBound ? "Right" : "Left") + " binding";
-  const positions = ["front left", "front right", "back left", "back right"];
   for (let i = 0; i < sheets; i++) {
     const low = 2 * i + 1;
     const high = padded - 2 * i;
@@ -73,18 +69,33 @@ function render() {
     heading.scope = "row";
     heading.textContent = i + 1;
     row.append(heading);
-    layout.forEach((n, slot) => {
+    layout.forEach(n => {
       const cell = row.insertCell();
       cell.textContent = n <= count ? n : "Blank";
-      if (n === target) {
-        cell.className = "hit";
-        message.textContent = "Page " + n + " is on sheet " + (i + 1) + ", " + positions[slot] + ".";
-      }
+      if (n <= count) pageCells.set(n, cell);
     });
   }
+  findPage();
 }
-document.querySelector("form").addEventListener("input", render);
+function findPage() {
+  body.querySelector(".hit")?.classList.remove("hit");
+  plan.hidden = !pages.validity.valid || !find.validity.valid;
+  if (plan.hidden) {
+    message.textContent = !pages.validity.valid ? "Enter a whole page count from 1 to 256." : "Choose a page from 1 to " + pages.value + ".";
+    return;
+  }
+  message.textContent = "";
+  const cell = pageCells.get(find.valueAsNumber);
+  if (cell) {
+    cell.classList.add("hit");
+    const sheet = cell.parentElement.cells[0].textContent;
+    message.textContent = "Page " + find.valueAsNumber + " is on sheet " + sheet + ", " + positions[cell.cellIndex - 1] + ".";
+  }
+}
+pages.addEventListener("input", renderPlan);
+binding.addEventListener("input", renderPlan);
+find.addEventListener("input", findPage);
 document.querySelector("#print").onclick = () => window.print();
-render();
+renderPlan();
 </script>
 </html>

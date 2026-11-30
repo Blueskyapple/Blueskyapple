@@ -20,6 +20,6 @@ One zine maker described wasting prints while figuring out page order. An InDesi
 
 ## Verification
 
-Three offline Chromium tests passed. The 16-page reprint example matched the reported center spread and the generated PDF contained the expected sheet map. Reading order and blank placement were checked across 11 lengths in both binding directions, including 1 and 256 pages. Invalid inputs and recovery were also exercised. Physical printing and printer-driver settings were outside the test scope.
+Offline Chromium tests cover both sheet layout and repeated page lookups. The 16-page reprint example matched the reported center spread and the generated PDF contained the expected sheet map. Reading order and blank placement were checked across 11 lengths in both binding directions, including 1 and 256 pages. Invalid inputs and recovery were also exercised. Physical printing and printer-driver settings were outside the test scope.
 
 Run `python test_browser.py` with Playwright, Chromium and Poppler's `pdftotext` installed.

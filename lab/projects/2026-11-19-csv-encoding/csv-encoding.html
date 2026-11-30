@@ -40,26 +40,36 @@ const fileInput = document.querySelector("#csv");
 const mode = document.querySelector("#mode");
 const statusText = document.querySelector("output");
 const signature = new Uint8Array([0xef, 0xbb, 0xbf]);
-form.onchange = () => { statusText.textContent = ""; };
+const chunkSize = 256 * 1024;
+let selection = 0;
+form.onchange = () => { selection++; statusText.textContent = ""; };
 form.onsubmit = async event => {
   event.preventDefault();
   const file = fileInput.files[0];
   const target = mode.value;
+  const version = selection;
   const button = form.querySelector("button");
   button.disabled = true;
   try {
     if (file.size > 32 * 1024 * 1024) throw new Error("Choose a file of 32 MiB or less.");
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.includes(0)) throw new Error("This file contains null bytes. Export it as UTF-8 CSV and try again.");
-    try {
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    } catch {
-      throw new Error("This file is not valid UTF-8. Export it as UTF-8 CSV and try again.");
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let marked = false;
+    for (let offset = 0; offset < file.size; offset += chunkSize) {
+      const bytes = new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer());
+      if (selection !== version) return;
+      if (bytes.includes(0)) throw new Error("This file contains null bytes. Export it as UTF-8 CSV and try again.");
+      try {
+        decoder.decode(bytes, { stream: offset + bytes.length < file.size });
+      } catch {
+        throw new Error("This file is not valid UTF-8. Export it as UTF-8 CSV and try again.");
+      }
+      if (offset === 0) {
+        marked = signature.every((value, i) => bytes[i] === value);
+        if (marked && signature.every((value, i) => bytes[i + 3] === value))
+          throw new Error("Multiple leading UTF-8 markers found. Check the first column before converting.");
+      }
     }
-    const marked = signature.every((value, i) => bytes[i] === value);
-    if (marked && signature.every((value, i) => bytes[i + 3] === value))
-      throw new Error("Multiple leading UTF-8 markers found. Check the first column before converting.");
-    const body = marked ? bytes.subarray(3) : bytes;
+    const body = marked ? file.slice(signature.length) : file;
     const parts = target === "excel" ? [signature, body] : [body];
     const url = URL.createObjectURL(new Blob(parts, { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
@@ -71,7 +81,7 @@ form.onsubmit = async event => {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
     statusText.textContent = "Prepared " + link.download + ".";
   } catch (error) {
-    statusText.textContent = error.message;
+    if (selection === version) statusText.textContent = error.message;
   } finally {
     button.disabled = false;
   }
