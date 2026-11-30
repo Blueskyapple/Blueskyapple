@@ -71,6 +71,17 @@ class MergeTests(unittest.TestCase):
                                    payload("B.csv", b'code\n003\n')])
         self.assertEqual(self.saved_rows(), [["code"],[""],["001"],["003"]])
 
+    def test_sparse_rows_keep_missing_and_empty_cells(self):
+        self.files.set_input_files([
+            export("layout.csv", [["id", "first", "middle", "last"]]),
+            export("partial.csv", [["last", "id"], ['a, "b"', "001"], ["", "002"]]),
+            export("other.csv", [["middle"], ["value"]]),
+        ])
+        self.assertEqual(self.saved_rows(), [
+            ["id", "first", "middle", "last"], ["001", "", "", 'a, "b"'],
+            ["002", "", "", ""], ["", "", "value", ""],
+        ])
+
     def test_sparse_output_limit(self):
         cols = [f"extra{i}" for i in range(1000)]
         self.files.set_input_files([export("many-rows.csv", [["id"]] + [["001"]] * 1000),

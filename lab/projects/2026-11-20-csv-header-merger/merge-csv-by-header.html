@@ -115,12 +115,15 @@ async function prepare(batch, token) {
   const lines = [names.map(encode).join(",")];
   const fragment = document.createDocumentFragment();
   for (const table of tables) {
-    const indexes = new Map(table.headers.map((name,index) => [name,index]));
-    const order = names.map(name => indexes.get(name));
-    for (const row of table.rows)
-      lines.push(order.map(i => encode(i === undefined ? "" : row[i])).join(","));
+    const destinations = table.headers.map(name => columns.get(name));
+    const outputRow = Array(names.length).fill('""');
+    for (const row of table.rows) {
+      for (let i = 0; i < row.length; i++) outputRow[destinations[i]] = encode(row[i]);
+      lines.push(outputRow.join(","));
+    }
+    const present = new Set(table.headers);
     const tr = document.createElement("tr");
-    for (const value of [table.file.name,table.rows.length,table.headers.join(" · "),names.filter(n => !indexes.has(n)).join(" · ") || "None"]) {
+    for (const value of [table.file.name,table.rows.length,table.headers.join(" · "),names.filter(n => !present.has(n)).join(" · ") || "None"]) {
       const td = document.createElement("td"); td.textContent = value; tr.append(td);
     }
     fragment.append(tr);

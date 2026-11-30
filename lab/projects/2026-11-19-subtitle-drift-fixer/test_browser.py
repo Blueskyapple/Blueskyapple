@@ -101,8 +101,12 @@ class DriftFixer(unittest.TestCase):
             self.page.wait_for_function("document.querySelector('video').textTracks[0].activeCues?.[0]?.text === 'Middle\\nline'")
             downloaded = self.download().read_bytes()
             self.assertIn(b"00:00:04,500 --> 00:00:05,750", downloaded)
+            self.page.locator("video").evaluate("v => { v.textTracks[0].mode = 'disabled'; }")
             self.page.get_by_label("First spoken time").fill("00:00:01.900")
             self.assertEqual(self.page.locator("video").evaluate("v => v.textTracks[0].mode"), "disabled")
+            self.page.get_by_role("button", name="Preview corrected captions").click()
+            starts = self.page.locator("video").evaluate("v => Array.from(v.textTracks[0].cues, cue => cue.startTime)")
+            self.assertEqual(starts, [1.9, 4.45, 7])
 
     def test_unplayable_media_keeps_manual_export(self):
         original = subtitles(ORIGINAL)
