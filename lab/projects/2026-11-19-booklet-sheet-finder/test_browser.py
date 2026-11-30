@@ -57,6 +57,16 @@ class SheetFinder(unittest.TestCase):
                     self.assertEqual(first_half + second_half,
                                      [str(i) for i in range(1, count + 1)] + ["Blank"] * (-count % 4))
 
+    def test_repeated_lookups_reuse_the_print_plan(self):
+        self.pages.fill("256")
+        row = self.page.locator("tbody tr").first.element_handle()
+        for target in ("256", "33", "1"):
+            self.find.fill(target)
+            self.assertEqual(self.page.locator(".hit").all_inner_texts(), [target])
+            self.assertTrue(row.evaluate("row => row === document.querySelector('tbody tr')"))
+        self.find.fill("")
+        self.assertEqual(self.page.locator(".hit").count(), 0)
+
     def test_lookup_and_input_recovery(self):
         self.pages.fill("13")
         self.page.get_by_label("Binding edge").select_option("right")

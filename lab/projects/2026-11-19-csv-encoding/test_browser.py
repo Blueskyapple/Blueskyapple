@@ -45,6 +45,18 @@ class CsvDesk(unittest.TestCase):
                         expected = codecs.BOM_UTF8 if target == "excel" else b""
                         self.assertEqual(download.path().read_bytes(), expected + content)
 
+    def test_chunk_boundary_and_incomplete_final_character(self):
+        prefix = b"a" * (256 * 1024 - 1)
+        content = prefix + "東京".encode()
+        self.select(content)
+        with self.page.expect_download() as result:
+            self.page.get_by_role("button", name="Save a copy").click()
+        self.assertEqual(result.value.path().read_bytes(), codecs.BOM_UTF8 + content)
+
+        self.select(prefix + b"\xe6\x9d")
+        self.page.get_by_role("button", name="Save a copy").click()
+        self.page.get_by_text("not valid UTF-8", exact=False).wait_for()
+
     def test_errors_and_recovery(self):
         for data, message in [(b"\xff", "not valid UTF-8"), (b"a\x00", "null bytes"),
                               (codecs.BOM_UTF8 * 2, "Multiple leading")]:
